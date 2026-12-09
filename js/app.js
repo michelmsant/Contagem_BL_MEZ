@@ -645,6 +645,47 @@
             });
         }
 
+        // ============ LIMPAR CACHE ============
+        const menuLimparCache = $('#menuLimparCache');
+        if (menuLimparCache) {
+            menuLimparCache.addEventListener('click', async () => {
+                if (!confirm('🧹 ATENÇÃO!\n\nIsso vai limpar o cache do aplicativo e recarregar a página para buscar as versões mais recentes.\n\nSuas contagens salvas NÃO serão apagadas.\n\nDeseja continuar?')) {
+                    return;
+                }
+
+                try {
+                    Utils.showToast('🧹 Limpando cache...', '');
+                    
+                    // 1. Desregistra Service Workers (se houver algum no futuro)
+                    if ('serviceWorker' in navigator) {
+                        const registrations = await navigator.serviceWorker.getRegistrations();
+                        for (let registration of registrations) {
+                            await registration.unregister();
+                        }
+                    }
+
+                    // 2. Limpa o Cache Storage da API
+                    if ('caches' in window) {
+                        const cacheNames = await caches.keys();
+                        for (let name of cacheNames) {
+                            await caches.delete(name);
+                        }
+                    }
+
+                    // 3. Força o recarregamento ignorando o cache do navegador
+                    // O setTimeout dá um pequeno delay para o toast aparecer antes de recarregar
+                    setTimeout(() => {
+                        window.location.reload(true);
+                    }, 500);
+
+                } catch (err) {
+                    console.error('Erro ao limpar cache:', err);
+                    // Se der erro (raro), recarrega de qualquer forma
+                    window.location.reload(true);
+                }
+            });
+        }
+
         // SAIR
         const btnLogout = $('#menuLogout');
         if (btnLogout) {
