@@ -851,6 +851,15 @@
             });
         });
 
+        // ============ FILTROS DO HISTÓRICO (NOVO) ============
+        const filtroRua = $('#filtroRua');
+        const filtroCodigo = $('#filtroCodigo');
+        const filtroDescricao = $('#filtroDescricao');
+
+        if (filtroRua) filtroRua.addEventListener('input', renderizarHistorico);
+        if (filtroCodigo) filtroCodigo.addEventListener('input', renderizarHistorico);
+        if (filtroDescricao) filtroDescricao.addEventListener('input', renderizarHistorico);
+
         // INPUT RUA
         if (inputRua) inputRua.addEventListener('change', atualizarHistoricoRua);
         

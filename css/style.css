@@ -714,3 +714,21 @@ tbody tr:hover { background: var(--bg-secondary); }
 body.dark-mode .input-warning {
     background: #451a03 !important; /* Cor de fundo laranja escuro pro dark mode */
 }
+/* Ajuste para os filtros do histórico */
+#secaoHistorico .filtros-row {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+#secaoHistorico .filtros-row input {
+    flex: 1;
+    min-width: 120px;
+}
+@media (max-width: 768px) {
+    #secaoHistorico .filtros-row {
+        flex-direction: column;
+    }
+    #secaoHistorico .filtros-row input {
+        width: 100%;
+    }
+}
