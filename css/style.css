@@ -705,3 +705,12 @@ tbody tr:hover { background: var(--bg-secondary); }
     #secaoContagem .form-group input,
     #secaoContagem .form-group select { font-size: 0.8rem; padding: 6px 8px; }
 }
+
+/* ========== ITEM NÃO ENCONTRADO ========== */
+.input-warning {
+    border-color: var(--orange) !important;
+    background: var(--orange-light) !important;
+}
+body.dark-mode .input-warning {
+    background: #451a03 !important; /* Cor de fundo laranja escuro pro dark mode */
+}

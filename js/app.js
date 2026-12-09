@@ -145,8 +145,7 @@
         if (baseInfo) baseInfo.textContent = state.produtosMapCodAcesso.size.toLocaleString('pt-BR') + ' produtos na base';
     }
     
-    // ============ IMPORTAÇÃO DE BASE TXT ============
-        // ============ IMPORTAÇÃO DE BASE (TXT E EXCEL) ============
+    // ============ IMPORTAÇÃO DE BASE (TXT E EXCEL) ============
     function parseArquivoTXT(texto) {
         const linhas = texto.replace(/^\uFEFF/, '').split(/\r?\n/);
         const produtos = [];
@@ -197,18 +196,12 @@
                     throw new Error('Biblioteca Excel não carregada.');
                 }
                 
-                // Lê o arquivo Excel como ArrayBuffer
                 const arrayBuffer = await file.arrayBuffer();
                 const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-                
-                // Pega a primeira aba
                 const primeiraAba = workbook.SheetNames[0];
                 const worksheet = workbook.Sheets[primeiraAba];
-                
-                // Converte para JSON (assume que a primeira linha é o cabeçalho)
                 const dadosJson = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
                 
-                // Encontra a linha de cabeçalho (ignora linhas vazias no topo)
                 let linhaCabecalhoIndex = 0;
                 for (let i = 0; i < dadosJson.length; i++) {
                     if (dadosJson[i].length > 0 && dadosJson[i][0] !== undefined && dadosJson[i][0] !== '') {
@@ -219,21 +212,18 @@
 
                 const cabecalhos = dadosJson[linhaCabecalhoIndex].map(c => String(c).trim().toLowerCase());
                 
-                // Mapeia os índices das colunas baseado no cabeçalho
                 const idxSeq = cabecalhos.findIndex(c => c.includes('seqproduto') || c.includes('sequencial'));
                 const idxDesc = cabecalhos.findIndex(c => c.includes('desccompleta') || c.includes('descrição') || c.includes('descricao'));
                 const idxCod = cabecalhos.findIndex(c => c.includes('codacesso') || c.includes('código') || c.includes('codigo'));
                 const idxEmb = cabecalhos.findIndex(c => c.includes('embalagem'));
                 const idxQtd = cabecalhos.findIndex(c => c.includes('qtdembalagem') || c.includes('quantidade'));
 
-                // Se não achar cabeçalho, assume a ordem padrão (colunas 0, 1, 2, 3, 4)
                 const colSeq = idxSeq >= 0 ? idxSeq : 0;
                 const colDesc = idxDesc >= 0 ? idxDesc : 1;
                 const colCod = idxCod >= 0 ? idxCod : 2;
                 const colEmb = idxEmb >= 0 ? idxEmb : 3;
                 const colQtd = idxQtd >= 0 ? idxQtd : 4;
 
-                // Processa as linhas a partir da próxima após o cabeçalho
                 for (let i = linhaCabecalhoIndex + 1; i < dadosJson.length; i++) {
                     const linha = dadosJson[i];
                     if (!linha || linha.length === 0) continue;
@@ -252,7 +242,6 @@
                 }
 
             } else {
-                // Lógica para TXT/CSV (já existente)
                 const texto = await file.text();
                 const resultado = parseArquivoTXT(texto);
                 produtos = resultado.produtos;
@@ -268,7 +257,6 @@
                 return;
             }
             
-            // Preview
             const amostra = produtos.slice(0, 3).map(p => `• ${p.seqproduto} | ${p.desccompleta.substring(0, 30)}... | ${p.codacesso}`).join('\n');
             const msg = `📦 Encontrados ${produtos.length.toLocaleString('pt-BR')} produtos válidos.` +
                         (ignoradas > 0 ? `\n⚠️ ${ignoradas} linha(s) ignorada(s) por formato inválido.` : '') +
@@ -288,7 +276,6 @@
                 return;
             }
             
-            // Envia
             if (importStatus) importStatus.textContent = '📤 Enviando para o Supabase...';
             
             await Database.replaceProdutos(produtos, (pct) => {
@@ -298,7 +285,6 @@
             
             if (progressFill) progressFill.style.width = '100%';
             
-            // Atualiza meta
             state.baseMeta = {
                 nomeArquivo: file.name,
                 totalRegistros: produtos.length,
@@ -328,6 +314,65 @@
             if (importStatus) importStatus.innerHTML = `<span style="color:var(--red);">❌ Erro: ${Utils.escapeHTML(err.message)}</span>`;
             if (progressBar) progressBar.classList.remove('active');
             Utils.showToast('❌ Erro na importação', 'error');
+        }
+    }
+    
+    // ============ PESQUISA E ITEM MANUAL ============
+    function pesquisarProduto(codigo) {
+        if (!codigo?.trim()) return null;
+        const c = codigo.trim();
+        if (state.produtosMapCodAcesso.has(c)) return state.produtosMapCodAcesso.get(c);
+        if (state.produtosMapSeqProduto.has(c)) return state.produtosMapSeqProduto.get(c);
+        for (const [k, v] of state.produtosMapCodAcesso) if (k.startsWith(c)) return v;
+        return null;
+    }
+    
+    function processarCodigo(codigoDigitado) {
+        const avisoNaoEncontrado = $('#avisoNaoEncontrado');
+
+        if (!codigoDigitado?.trim()) { 
+            if (inputDescricao) { inputDescricao.value = ''; inputDescricao.readOnly = true; inputDescricao.classList.remove('input-warning'); }
+            if (inputEmbalagem) inputEmbalagem.value = ''; 
+            if (avisoNaoEncontrado) avisoNaoEncontrado.style.display = 'none';
+            return; 
+        }
+        
+        if (!state.produtosMapCodAcesso.size) { 
+            Utils.showToast('⚠️ Base vazia', 'error'); 
+            return; 
+        }
+        
+        const produto = pesquisarProduto(codigoDigitado);
+        
+        if (produto) {
+            if (inputDescricao) {
+                inputDescricao.value = produto.descCompleta;
+                inputDescricao.readOnly = true;
+                inputDescricao.classList.remove('input-warning');
+            }
+            if (inputEmbalagem) inputEmbalagem.value = produto.embalagemFormatada;
+            if (inputCodigo) { 
+                inputCodigo.value = produto.seqProduto || codigoDigitado; 
+                inputCodigo.classList.add('input-success'); 
+                setTimeout(() => inputCodigo?.classList.remove('input-success'), 1500); 
+            }
+            if (avisoNaoEncontrado) avisoNaoEncontrado.style.display = 'none';
+            Utils.playBeep(); Utils.vibrate(40);
+        } else {
+            // ITEM NÃO ENCONTRADO: Liberar preenchimento manual
+            if (inputDescricao) {
+                inputDescricao.value = '';
+                inputDescricao.readOnly = false;
+                inputDescricao.classList.add('input-warning');
+                setTimeout(() => inputDescricao?.focus(), 100);
+            }
+            if (inputEmbalagem) inputEmbalagem.value = '';
+            if (inputCodigo) { 
+                inputCodigo.classList.add('input-error'); 
+                setTimeout(() => inputCodigo?.classList.remove('input-error'), 1500); 
+            }
+            if (avisoNaoEncontrado) avisoNaoEncontrado.style.display = 'block';
+            Utils.showToast('⚠️ Item não cadastrado. Digite a descrição.', 'warning');
         }
     }
     
@@ -371,7 +416,7 @@
             });
         }
         state.contagensLocal.push(contagem); saveContagens(); atualizarHistoricoRua(); 
-        return Promise.resolve('novo'); // ✅ CORRIGIDO: sempre Promise
+        return Promise.resolve('novo');
     }
     
     // ============ HISTÓRICO DA RUA ============
@@ -614,7 +659,7 @@
         const btnExportCSV = $('#btnExportCSV');
         if(btnExportCSV) btnExportCSV.addEventListener('click', () => { if(!isMaster)return; const dados=getHistoricoFiltrado().map(c=>({Rua:c.rua,Código:c.codigo,Descrição:c.descricao,Embalagem:c.embalagem,Quantidade:c.quantidade,Data:c.data||'',Hora:c.hora||'',Observações:c.observacoes||'',Matrícula:c.usuario||'',Usuário:c.usuarioNome||'',Contagem:(c.contagem||1)+'ª'})); if(!dados.length)return; const cab=Object.keys(dados[0]).join(';'); Utils.downloadBlob(new Blob(['\uFEFF'+[cab,...dados.map(d=>Object.values(d).map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';'))].join('\n')],{type:'text/csv;charset=utf-8;'}),'contagem.csv'); });
 
-        // ============ EXPORT EXCEL (NOVO) ============
+        // ============ EXPORT EXCEL ============
         const btnExportExcel = $('#btnExportExcel');
         if (btnExportExcel) btnExportExcel.addEventListener('click', () => {
             if (!isMaster) return;
@@ -646,16 +691,14 @@
             Utils.showToast('✅ Excel exportado!', 'success');
         });
 
-        // ============ IMPORTAR BASE TXT (NOVO) ============
+        // ============ IMPORTAR BASE TXT / EXCEL ============
         const importZone = $('#importZoneMaster');
         const fileInputMaster = $('#fileInputMaster');
         const btnRecarregarBase = $('#btnRecarregarBase');
 
         if (importZone && fileInputMaster) {
-            // Clique
             importZone.addEventListener('click', () => fileInputMaster.click());
 
-            // Drag & drop
             importZone.addEventListener('dragover', (e) => {
                 e.preventDefault();
                 importZone.classList.add('drag-over');
@@ -669,7 +712,6 @@
                 }
             });
 
-            // Seleção via input
             fileInputMaster.addEventListener('change', (e) => {
                 if (e.target.files[0]) processarImportacaoBase(e.target.files[0]);
             });
@@ -683,7 +725,7 @@
             Utils.showToast('✅ Base recarregada!', 'success');
         });
 
-        // ============ ADICIONAR USUÁRIO (NOVO) ============
+        // ============ ADICIONAR USUÁRIO ============
         const btnAddUser = $('#btnAddUser');
         if (btnAddUser) btnAddUser.addEventListener('click', async () => {
             const nome = $('#novoNome')?.value.trim();
@@ -698,7 +740,6 @@
 
             const resultado = Auth.cadastrar(nome, usuario, senha);
             if (resultado.sucesso) {
-                // Se role for master, atualiza
                 if (role === 'master') {
                     await Auth.updateUser(usuario, { role: 'master' });
                 }
@@ -713,7 +754,7 @@
             }
         });
 
-        // ============ CAMERA CONTÍNUO (NOVO) ============
+        // ============ CAMERA CONTÍNUO ============
         const btnCameraContinuo = $('#btnCameraContinuo');
         const modoCameraLabel = $('#modoCameraLabel');
         if (btnCameraContinuo) btnCameraContinuo.addEventListener('click', () => {
@@ -722,22 +763,19 @@
             Utils.showToast(ativo ? '📷 Modo contínuo ligado' : '📷 Modo contínuo desligado', '');
         });
 
-        // ============ ORDENAÇÃO DE TABELA (NOVO) ============
+        // ============ ORDENAÇÃO DE TABELA ============
         document.querySelectorAll('#secaoHistorico thead th[data-sort]').forEach(th => {
             th.addEventListener('click', () => {
                 const campo = th.dataset.sort;
-                // Alterna ordem
                 const ordemAtual = th.dataset.ordem || 'asc';
                 const novaOrdem = ordemAtual === 'asc' ? 'desc' : 'asc';
                 th.dataset.ordem = novaOrdem;
 
-                // Remove indicadores de outras colunas
                 document.querySelectorAll('#secaoHistorico thead th').forEach(t => {
                     if (t !== th) { t.dataset.ordem = ''; t.textContent = t.textContent.replace(/ [▲▼]$/, ''); }
                 });
                 th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (novaOrdem === 'asc' ? ' ▲' : ' ▼');
 
-                // Ordena a lista
                 const lista = [...state.contagensFinalizadas];
                 lista.sort((a, b) => {
                     let va = a[campo] || '';
@@ -749,7 +787,6 @@
                     return 0;
                 });
 
-                // Re-renderiza com a lista ordenada
                 const tabelaHistorico = $('#tabelaHistorico');
                 if (!tabelaHistorico) return;
                 tabelaHistorico.innerHTML = '';
@@ -785,20 +822,35 @@
             const emb = inputEmbalagem?.value.trim() || '';
             const qtd = parseInt(inputQuantidade?.value) || 0;
             const obs = inputObservacoes?.value.trim() || '';
+            
             if (!rua || !codigo || !desc || qtd <= 0) { Utils.showToast('⚠️ Preencha todos','error'); return; }
             if (!/^\d+$/.test(codigo)) { Utils.showToast('⚠️ Código apenas números','error'); return; }
+            
             state.salvandoContagem = true;
             const dh = Utils.formatDataHora(new Date());
             const contagem = { localId: Utils.generateId(), rua, codigo, descricao: desc, embalagem: emb, quantidade: qtd, observacoes: obs, data: dh.data, hora: dh.hora, dataISO: dh.iso, synced: false, usuario: currentUser.usuario, usuarioNome: currentUser.nome, contagem: 1, finalizada: false };
+            
             salvarContagem(contagem).then(res => {
                 if (res !== 'cancelar') {
                     Utils.showToast('✅ Salvo!','success');
                     if (inputRua?.value) localStorage.setItem(ULTIMA_RUA_KEY, inputRua.value);
                     const ruaSalva = inputRua?.value || '';
+                    
                     if (inputCodigo) { inputCodigo.value = ''; inputCodigo.classList.remove('input-success','input-error'); }
-                    if (inputDescricao) inputDescricao.value = ''; if (inputEmbalagem) inputEmbalagem.value = '';
-                    if (inputQuantidade) inputQuantidade.value = '1'; if (inputObservacoes) inputObservacoes.value = '';
-                    if (inputRua) inputRua.value = ruaSalva; if (inputCodigo) inputCodigo.focus();
+                    if (inputDescricao) { 
+                        inputDescricao.value = ''; 
+                        inputDescricao.readOnly = true; 
+                        inputDescricao.classList.remove('input-warning'); 
+                    }
+                    if (inputEmbalagem) inputEmbalagem.value = '';
+                    if (inputQuantidade) inputQuantidade.value = '1'; 
+                    if (inputObservacoes) inputObservacoes.value = '';
+                    if (inputRua) inputRua.value = ruaSalva; 
+                    
+                    const aviso = $('#avisoNaoEncontrado');
+                    if (aviso) aviso.style.display = 'none';
+
+                    if (inputCodigo) inputCodigo.focus();
                     atualizarHistoricoRua();
                 }
                 state.salvandoContagem = false;
@@ -810,9 +862,20 @@
         if(btnNovaContagem) btnNovaContagem.addEventListener('click', () => {
             const ruaAtual = inputRua?.value || '';
             if (inputCodigo) { inputCodigo.value = ''; inputCodigo.classList.remove('input-success','input-error'); }
-            if (inputDescricao) inputDescricao.value = ''; if (inputEmbalagem) inputEmbalagem.value = '';
-            if (inputQuantidade) inputQuantidade.value = '1'; if (inputObservacoes) inputObservacoes.value = '';
-            if (inputRua) inputRua.value = ruaAtual; if (inputCodigo) inputCodigo.focus();
+            if (inputDescricao) { 
+                inputDescricao.value = ''; 
+                inputDescricao.readOnly = true; 
+                inputDescricao.classList.remove('input-warning'); 
+            }
+            if (inputEmbalagem) inputEmbalagem.value = '';
+            if (inputQuantidade) inputQuantidade.value = '1'; 
+            if (inputObservacoes) inputObservacoes.value = '';
+            if (inputRua) inputRua.value = ruaAtual; 
+            
+            const aviso = $('#avisoNaoEncontrado');
+            if (aviso) aviso.style.display = 'none';
+
+            if (inputCodigo) inputCodigo.focus();
             atualizarHistoricoRua();
         });
         

@@ -86,11 +86,14 @@
                                 </div>
                             </div>
                             
-                            <!-- Segunda linha: Descrição (ocupa 100% com largura maior) -->
-                            <div class="form-group" style="grid-column: 1 / -1;">
-                                <label>Descrição</label>
-                                <input type="text" id="descricao" readonly style="height: 44px; font-size: 1rem; width: 100%;">
-                            </div>
+                            <!-- Segunda linha: Descrição -->
+<div class="form-group" style="grid-column: 1 / -1;">
+    <label>Descrição</label>
+    <input type="text" id="descricao" readonly style="height: 44px; font-size: 1rem; width: 100%;">
+    <div id="avisoNaoEncontrado" style="display:none; color: var(--orange-dark); font-size: 0.8rem; font-weight: 600; margin-top: 6px;">
+        ⚠️ Item não cadastrado na base. Digite a descrição manualmente.
+    </div>
+</div>
                             
                             <!-- Terceira linha: Embalagem (esquerda) e Qtd. Paletes (direita) - MESMA LARGURA -->
                             <div class="form-group" style="grid-column: 1 / 2;">
