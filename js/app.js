@@ -146,15 +146,15 @@
     }
     
     // ============ IMPORTAÇÃO DE BASE TXT ============
+        // ============ IMPORTAÇÃO DE BASE (TXT E EXCEL) ============
     function parseArquivoTXT(texto) {
-        // Remove BOM, divide em linhas
         const linhas = texto.replace(/^\uFEFF/, '').split(/\r?\n/);
         const produtos = [];
         let ignoradas = 0;
         
         for (const linha of linhas) {
             const trimmed = linha.trim();
-            if (!trimmed) continue; // pula linhas vazias
+            if (!trimmed) continue;
             
             const partes = trimmed.split(';');
             if (partes.length < 5) { ignoradas++; continue; }
@@ -165,21 +165,16 @@
             const embalagem = partes[3].trim();
             const qtdembalagem = partes[4].trim();
             
-            // Validação mínima
             if (!seqproduto || !codacesso) { ignoradas++; continue; }
             
             produtos.push({
-                seqproduto: seqproduto,
-                desccompleta: desccompleta,
-                codacesso: codacesso,
-                embalagem: embalagem,
+                seqproduto, desccompleta, codacesso, embalagem,
                 qtdembalagem: parseInt(qtdembalagem) || 0
             });
         }
-        
         return { produtos, ignoradas };
     }
-    
+
     async function processarImportacaoBase(file) {
         const importStatus = $('#importStatusMaster');
         const progressBar = $('#progressBarMaster');
@@ -187,18 +182,84 @@
         
         if (!file) return;
         
-        // Mostra status
+        const isExcel = file.name.endsWith('.xlsx') || file.name.endsWith('.xls');
+        
         if (importStatus) importStatus.textContent = '📖 Lendo arquivo...';
         if (progressBar) progressBar.classList.add('active');
         if (progressFill) progressFill.style.width = '0%';
         
         try {
-            // Lê o arquivo
-            const texto = await file.text();
+            let produtos = [];
+            let ignoradas = 0;
+
+            if (isExcel) {
+                if (typeof XLSX === 'undefined') {
+                    throw new Error('Biblioteca Excel não carregada.');
+                }
+                
+                // Lê o arquivo Excel como ArrayBuffer
+                const arrayBuffer = await file.arrayBuffer();
+                const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+                
+                // Pega a primeira aba
+                const primeiraAba = workbook.SheetNames[0];
+                const worksheet = workbook.Sheets[primeiraAba];
+                
+                // Converte para JSON (assume que a primeira linha é o cabeçalho)
+                const dadosJson = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+                
+                // Encontra a linha de cabeçalho (ignora linhas vazias no topo)
+                let linhaCabecalhoIndex = 0;
+                for (let i = 0; i < dadosJson.length; i++) {
+                    if (dadosJson[i].length > 0 && dadosJson[i][0] !== undefined && dadosJson[i][0] !== '') {
+                        linhaCabecalhoIndex = i;
+                        break;
+                    }
+                }
+
+                const cabecalhos = dadosJson[linhaCabecalhoIndex].map(c => String(c).trim().toLowerCase());
+                
+                // Mapeia os índices das colunas baseado no cabeçalho
+                const idxSeq = cabecalhos.findIndex(c => c.includes('seqproduto') || c.includes('sequencial'));
+                const idxDesc = cabecalhos.findIndex(c => c.includes('desccompleta') || c.includes('descrição') || c.includes('descricao'));
+                const idxCod = cabecalhos.findIndex(c => c.includes('codacesso') || c.includes('código') || c.includes('codigo'));
+                const idxEmb = cabecalhos.findIndex(c => c.includes('embalagem'));
+                const idxQtd = cabecalhos.findIndex(c => c.includes('qtdembalagem') || c.includes('quantidade'));
+
+                // Se não achar cabeçalho, assume a ordem padrão (colunas 0, 1, 2, 3, 4)
+                const colSeq = idxSeq >= 0 ? idxSeq : 0;
+                const colDesc = idxDesc >= 0 ? idxDesc : 1;
+                const colCod = idxCod >= 0 ? idxCod : 2;
+                const colEmb = idxEmb >= 0 ? idxEmb : 3;
+                const colQtd = idxQtd >= 0 ? idxQtd : 4;
+
+                // Processa as linhas a partir da próxima após o cabeçalho
+                for (let i = linhaCabecalhoIndex + 1; i < dadosJson.length; i++) {
+                    const linha = dadosJson[i];
+                    if (!linha || linha.length === 0) continue;
+
+                    const seq = String(linha[colSeq] || '').trim();
+                    const desc = String(linha[colDesc] || '').trim();
+                    const cod = String(linha[colCod] || '').trim();
+                    const emb = String(linha[colEmb] || '').trim();
+                    const qtd = parseInt(linha[colQtd]) || 0;
+
+                    if (!seq || !cod) { ignoradas++; continue; }
+
+                    produtos.push({
+                        seqproduto: seq, desccompleta: desc, codacesso: cod, embalagem: emb, qtdembalagem: qtd
+                    });
+                }
+
+            } else {
+                // Lógica para TXT/CSV (já existente)
+                const texto = await file.text();
+                const resultado = parseArquivoTXT(texto);
+                produtos = resultado.produtos;
+                ignoradas = resultado.ignoradas;
+            }
             
             if (importStatus) importStatus.textContent = '🔍 Processando dados...';
-            
-            const { produtos, ignoradas } = parseArquivoTXT(texto);
             
             if (produtos.length === 0) {
                 if (importStatus) importStatus.innerHTML = '<span style="color:var(--red);">❌ Nenhum produto válido encontrado no arquivo.</span>';
@@ -245,7 +306,6 @@
             };
             Database.saveBaseMeta(state.baseMeta);
             
-            // Recarrega do Supabase para garantir índices
             await carregarBaseDoSupabase();
             atualizarInfoImportacao();
             atualizarBaseInfo();
@@ -255,7 +315,6 @@
             }
             Utils.showToast('✅ Base importada!', 'success');
             
-            // Limpa o input
             const fileInput = $('#fileInputMaster');
             if (fileInput) fileInput.value = '';
             
@@ -269,32 +328,6 @@
             if (importStatus) importStatus.innerHTML = `<span style="color:var(--red);">❌ Erro: ${Utils.escapeHTML(err.message)}</span>`;
             if (progressBar) progressBar.classList.remove('active');
             Utils.showToast('❌ Erro na importação', 'error');
-        }
-    }
-    
-    // ============ PESQUISA ============
-    function pesquisarProduto(codigo) {
-        if (!codigo?.trim()) return null;
-        const c = codigo.trim();
-        if (state.produtosMapCodAcesso.has(c)) return state.produtosMapCodAcesso.get(c);
-        if (state.produtosMapSeqProduto.has(c)) return state.produtosMapSeqProduto.get(c);
-        for (const [k, v] of state.produtosMapCodAcesso) if (k.startsWith(c)) return v;
-        return null;
-    }
-    
-    function processarCodigo(codigoDigitado) {
-        if (!codigoDigitado?.trim()) { if (inputDescricao) inputDescricao.value = ''; if (inputEmbalagem) inputEmbalagem.value = ''; return; }
-        if (!state.produtosMapCodAcesso.size) { Utils.showToast('⚠️ Base vazia', 'error'); return; }
-        const produto = pesquisarProduto(codigoDigitado);
-        if (produto) {
-            if (inputDescricao) inputDescricao.value = produto.descCompleta;
-            if (inputEmbalagem) inputEmbalagem.value = produto.embalagemFormatada;
-            if (inputCodigo) { inputCodigo.value = produto.seqProduto || codigoDigitado; inputCodigo.classList.add('input-success'); setTimeout(() => inputCodigo?.classList.remove('input-success'), 1500); }
-            Utils.playBeep(); Utils.vibrate(40);
-        } else {
-            if (inputDescricao) inputDescricao.value = ''; if (inputEmbalagem) inputEmbalagem.value = '';
-            if (inputCodigo) { inputCodigo.classList.add('input-error'); setTimeout(() => inputCodigo?.classList.remove('input-error'), 1500); }
-            Utils.showToast('❌ Não encontrado', 'error');
         }
     }
     
