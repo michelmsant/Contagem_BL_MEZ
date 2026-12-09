@@ -25,10 +25,11 @@
         produtosMapCodAcesso: new Map(),
         produtosMapSeqProduto: new Map(),
         baseMeta: null,
-        contagensLocal: [],      
-        contagensFinalizadas: [], 
+        contagensLocal: [],
+        contagensFinalizadas: [],
         resolvendoDuplicidade: null,
-        salvandoContagem: false
+        salvandoContagem: false,
+        dbConnected: false
     };
     
     // ============ INICIALIZAÇÃO ============
@@ -57,7 +58,6 @@
                 if (darkBtn) darkBtn.textContent = '☀️ Modo Claro';
             }
             
-            // Renderiza a interface IMEDIATAMENTE (sem esperar banco)
             atualizarHistoricoRua();
             renderizarHistorico();
             renderizarDashboard();
@@ -65,13 +65,12 @@
             atualizarInfoImportacao();
             
             setupEventListeners();
-            if (typeof abrirSecao === 'function') abrirSecao('contagem');
-
+            
         } catch (err) {
             console.error('❌ Erro na inicialização:', err);
         }
         
-        // Banco de dados em segundo plano (não trava a tela)
+        // Banco de dados em segundo plano
         try {
             const dbOk = Database.init();
             state.dbConnected = dbOk;
@@ -91,7 +90,7 @@
                     atualizarEstatisticas();
                 }
             }
-        } catch(e) {}
+        } catch(e) { console.error(e); }
     }
     
     async function syncFromSupabase() {
@@ -103,7 +102,7 @@
                     localId: 'remote_' + c.id, supabase_id: c.id, data: c.data, rua: c.rua, codigo: c.codigo, descricao: c.descricao, embalagem: c.embalagem, quantidade: c.quantidade, contagem: c.contagem || 1, observacoes: c.observacoes || '', usuario: c.matricula || '', usuarioNome: c.usuario || '', dataISO: c.created_at, finalizada: true, synced: true
                 }));
             }
-        } catch (err) {}
+        } catch (err) { console.error(err); }
     }
     
     // ============ BASE DE PRODUTOS ============
@@ -117,7 +116,7 @@
                 Database.saveBaseMeta(state.baseMeta);
                 atualizarInfoImportacao(); atualizarBaseInfo();
             }
-        } catch (err) {}
+        } catch (err) { console.error(err); }
     }
     
     function construirIndices(produtos) {
@@ -133,12 +132,145 @@
     function atualizarInfoImportacao() {
         const importInfo = $('#importInfo');
         if (!importInfo) return;
-        if (!state.baseMeta || state.produtosMapCodAcesso.size === 0) { importInfo.innerHTML = '<span style="color:var(--orange);">⚠️ Nenhuma base carregada.</span>'; return; }
+        if (!state.baseMeta || state.produtosMapCodAcesso.size === 0) {
+            importInfo.innerHTML = '<span style="color:var(--orange);">⚠️ Nenhuma base carregada.</span>';
+            return;
+        }
         const dh = Utils.formatDataHora(state.baseMeta.dataHoraImportacao);
         importInfo.innerHTML = '<span class="badge">📄 ' + Utils.escapeHTML(state.baseMeta.nomeArquivo || 'Base') + '</span> <span class="badge">📊 ' + state.produtosMapCodAcesso.size.toLocaleString('pt-BR') + ' registros</span> <span>📅 ' + dh.data + ' ' + dh.hora + '</span>';
     }
     
-    function atualizarBaseInfo() { const baseInfo = $('#baseInfo'); if (baseInfo) baseInfo.textContent = state.produtosMapCodAcesso.size.toLocaleString('pt-BR') + ' produtos na base'; }
+    function atualizarBaseInfo() {
+        const baseInfo = $('#baseInfo');
+        if (baseInfo) baseInfo.textContent = state.produtosMapCodAcesso.size.toLocaleString('pt-BR') + ' produtos na base';
+    }
+    
+    // ============ IMPORTAÇÃO DE BASE TXT ============
+    function parseArquivoTXT(texto) {
+        // Remove BOM, divide em linhas
+        const linhas = texto.replace(/^\uFEFF/, '').split(/\r?\n/);
+        const produtos = [];
+        let ignoradas = 0;
+        
+        for (const linha of linhas) {
+            const trimmed = linha.trim();
+            if (!trimmed) continue; // pula linhas vazias
+            
+            const partes = trimmed.split(';');
+            if (partes.length < 5) { ignoradas++; continue; }
+            
+            const seqproduto = partes[0].trim();
+            const desccompleta = partes[1].trim();
+            const codacesso = partes[2].trim();
+            const embalagem = partes[3].trim();
+            const qtdembalagem = partes[4].trim();
+            
+            // Validação mínima
+            if (!seqproduto || !codacesso) { ignoradas++; continue; }
+            
+            produtos.push({
+                seqproduto: seqproduto,
+                desccompleta: desccompleta,
+                codacesso: codacesso,
+                embalagem: embalagem,
+                qtdembalagem: parseInt(qtdembalagem) || 0
+            });
+        }
+        
+        return { produtos, ignoradas };
+    }
+    
+    async function processarImportacaoBase(file) {
+        const importStatus = $('#importStatusMaster');
+        const progressBar = $('#progressBarMaster');
+        const progressFill = $('#progressFillMaster');
+        
+        if (!file) return;
+        
+        // Mostra status
+        if (importStatus) importStatus.textContent = '📖 Lendo arquivo...';
+        if (progressBar) progressBar.classList.add('active');
+        if (progressFill) progressFill.style.width = '0%';
+        
+        try {
+            // Lê o arquivo
+            const texto = await file.text();
+            
+            if (importStatus) importStatus.textContent = '🔍 Processando dados...';
+            
+            const { produtos, ignoradas } = parseArquivoTXT(texto);
+            
+            if (produtos.length === 0) {
+                if (importStatus) importStatus.innerHTML = '<span style="color:var(--red);">❌ Nenhum produto válido encontrado no arquivo.</span>';
+                if (progressBar) progressBar.classList.remove('active');
+                Utils.showToast('❌ Arquivo inválido ou vazio', 'error');
+                return;
+            }
+            
+            // Preview
+            const amostra = produtos.slice(0, 3).map(p => `• ${p.seqproduto} | ${p.desccompleta.substring(0, 30)}... | ${p.codacesso}`).join('\n');
+            const msg = `📦 Encontrados ${produtos.length.toLocaleString('pt-BR')} produtos válidos.` +
+                        (ignoradas > 0 ? `\n⚠️ ${ignoradas} linha(s) ignorada(s) por formato inválido.` : '') +
+                        `\n\nPrimeiros registros:\n${amostra}` +
+                        `\n\nDeseja substituir a base atual no Supabase?`;
+            
+            if (!confirm(msg)) {
+                if (importStatus) importStatus.textContent = '❌ Importação cancelada.';
+                if (progressBar) progressBar.classList.remove('active');
+                return;
+            }
+            
+            if (!Database.supabase) {
+                if (importStatus) importStatus.innerHTML = '<span style="color:var(--red);">❌ Supabase não conectado. Não é possível importar.</span>';
+                if (progressBar) progressBar.classList.remove('active');
+                Utils.showToast('❌ Sem conexão com o banco', 'error');
+                return;
+            }
+            
+            // Envia
+            if (importStatus) importStatus.textContent = '📤 Enviando para o Supabase...';
+            
+            await Database.replaceProdutos(produtos, (pct) => {
+                if (progressFill) progressFill.style.width = pct + '%';
+                if (importStatus) importStatus.textContent = `📤 Enviando... ${pct}%`;
+            });
+            
+            if (progressFill) progressFill.style.width = '100%';
+            
+            // Atualiza meta
+            state.baseMeta = {
+                nomeArquivo: file.name,
+                totalRegistros: produtos.length,
+                dataHoraImportacao: new Date().toISOString()
+            };
+            Database.saveBaseMeta(state.baseMeta);
+            
+            // Recarrega do Supabase para garantir índices
+            await carregarBaseDoSupabase();
+            atualizarInfoImportacao();
+            atualizarBaseInfo();
+            
+            if (importStatus) {
+                importStatus.innerHTML = `<span style="color:var(--green);">✅ Base importada com sucesso! ${produtos.length.toLocaleString('pt-BR')} produtos.</span>`;
+            }
+            Utils.showToast('✅ Base importada!', 'success');
+            
+            // Limpa o input
+            const fileInput = $('#fileInputMaster');
+            if (fileInput) fileInput.value = '';
+            
+            setTimeout(() => {
+                if (progressBar) progressBar.classList.remove('active');
+                if (progressFill) progressFill.style.width = '0%';
+            }, 2000);
+            
+        } catch (err) {
+            console.error('Erro na importação:', err);
+            if (importStatus) importStatus.innerHTML = `<span style="color:var(--red);">❌ Erro: ${Utils.escapeHTML(err.message)}</span>`;
+            if (progressBar) progressBar.classList.remove('active');
+            Utils.showToast('❌ Erro na importação', 'error');
+        }
+    }
     
     // ============ PESQUISA ============
     function pesquisarProduto(codigo) {
@@ -175,7 +307,7 @@
         try { localStorage.setItem(Database.KEYS.CONTAGENS, JSON.stringify(state.contagensLocal)); } catch (e) {}
     }
     
-    async function salvarContagem(contagem) {
+    function salvarContagem(contagem) {
         delete contagem.faixa;
         const ruaFinalizada = state.contagensFinalizadas.find(c => c.rua === contagem.rua && c.contagem === 1);
         const numeroContagemAtual = ruaFinalizada ? 2 : 1;
@@ -205,7 +337,8 @@
                 if(modDup) modDup.style.display = 'flex';
             });
         }
-        state.contagensLocal.push(contagem); saveContagens(); atualizarHistoricoRua(); return 'novo';
+        state.contagensLocal.push(contagem); saveContagens(); atualizarHistoricoRua(); 
+        return Promise.resolve('novo'); // ✅ CORRIGIDO: sempre Promise
     }
     
     // ============ HISTÓRICO DA RUA ============
@@ -353,6 +486,7 @@
         if (sidebarClose) sidebarClose.addEventListener('click', () => { if(sidebar) sidebar.classList.remove('open'); if(sidebarOverlay) sidebarOverlay.classList.remove('open'); });
         if (sidebarOverlay) sidebarOverlay.addEventListener('click', () => { if(sidebar) sidebar.classList.remove('open'); if(sidebarOverlay) sidebarOverlay.classList.remove('open'); });
         
+        // SIDEBAR NAVEGAÇÃO
         $$('.sidebar-item[data-section]').forEach(item => item.addEventListener('click', () => {
             const nome = item.dataset.section;
             ['secaoContagem', 'secaoBase', 'secaoHistorico', 'secaoDashboard', 'secaoUsuarios'].forEach(id => {
@@ -373,13 +507,15 @@
             if(sidebar) sidebar.classList.remove('open'); if(sidebarOverlay) sidebarOverlay.classList.remove('open');
         }));
         
+        // DARK MODE
         const darkBtn = $('#menuDarkMode');
         if (darkBtn) darkBtn.addEventListener('click', () => { document.body.classList.toggle('dark-mode'); localStorage.setItem('blmez_darkmode', document.body.classList.contains('dark-mode')?'1':'0'); darkBtn.textContent = document.body.classList.contains('dark-mode')?'☀️ Modo Claro':'🌓 Modo Escuro'; });
         
+        // SYNC
         const btnSync = $('#menuSync');
         if(btnSync) btnSync.addEventListener('click', async () => { await syncFromSupabase(); Utils.showToast('✅ Sincronizado!','success'); });
         
-        // ============ BACKUP ============
+        // BACKUP
         const btnBackup = $('#menuBackup');
         if (btnBackup) {
             btnBackup.addEventListener('click', () => {
@@ -395,7 +531,7 @@
             });
         }
 
-        // ============ RESTAURAR ============
+        // RESTAURAR
         const btnRestore = $('#menuRestore');
         const restoreFileInput = $('#restoreFileInput');
         
@@ -431,7 +567,7 @@
             });
         }
 
-        // ============ SAIR ============
+        // SAIR
         const btnLogout = $('#menuLogout');
         if (btnLogout) {
             btnLogout.addEventListener('click', () => {
@@ -441,20 +577,172 @@
             });
         }
         
+        // EXPORT CSV
         const btnExportCSV = $('#btnExportCSV');
         if(btnExportCSV) btnExportCSV.addEventListener('click', () => { if(!isMaster)return; const dados=getHistoricoFiltrado().map(c=>({Rua:c.rua,Código:c.codigo,Descrição:c.descricao,Embalagem:c.embalagem,Quantidade:c.quantidade,Data:c.data||'',Hora:c.hora||'',Observações:c.observacoes||'',Matrícula:c.usuario||'',Usuário:c.usuarioNome||'',Contagem:(c.contagem||1)+'ª'})); if(!dados.length)return; const cab=Object.keys(dados[0]).join(';'); Utils.downloadBlob(new Blob(['\uFEFF'+[cab,...dados.map(d=>Object.values(d).map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';'))].join('\n')],{type:'text/csv;charset=utf-8;'}),'contagem.csv'); });
-        
+
+        // ============ EXPORT EXCEL (NOVO) ============
+        const btnExportExcel = $('#btnExportExcel');
+        if (btnExportExcel) btnExportExcel.addEventListener('click', () => {
+            if (!isMaster) return;
+            if (typeof XLSX === 'undefined') {
+                Utils.showToast('❌ Biblioteca Excel não carregada', 'error');
+                return;
+            }
+            const dados = getHistoricoFiltrado().map(c => ({
+                Rua: c.rua,
+                Código: c.codigo,
+                Descrição: c.descricao,
+                Embalagem: c.embalagem,
+                Quantidade: c.quantidade,
+                Data: c.data || '',
+                Hora: c.hora || '',
+                Observações: c.observacoes || '',
+                Matrícula: c.usuario || '',
+                Usuário: c.usuarioNome || '',
+                Contagem: (c.contagem || 1) + 'ª'
+            }));
+            if (!dados.length) {
+                Utils.showToast('⚠️ Nenhum dado para exportar', 'error');
+                return;
+            }
+            const ws = XLSX.utils.json_to_sheet(dados);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Contagens');
+            XLSX.writeFile(wb, `contagem_blmez_${new Date().toISOString().slice(0,10)}.xlsx`);
+            Utils.showToast('✅ Excel exportado!', 'success');
+        });
+
+        // ============ IMPORTAR BASE TXT (NOVO) ============
+        const importZone = $('#importZoneMaster');
+        const fileInputMaster = $('#fileInputMaster');
+        const btnRecarregarBase = $('#btnRecarregarBase');
+
+        if (importZone && fileInputMaster) {
+            // Clique
+            importZone.addEventListener('click', () => fileInputMaster.click());
+
+            // Drag & drop
+            importZone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                importZone.classList.add('drag-over');
+            });
+            importZone.addEventListener('dragleave', () => importZone.classList.remove('drag-over'));
+            importZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                importZone.classList.remove('drag-over');
+                if (e.dataTransfer.files.length > 0) {
+                    processarImportacaoBase(e.dataTransfer.files[0]);
+                }
+            });
+
+            // Seleção via input
+            fileInputMaster.addEventListener('change', (e) => {
+                if (e.target.files[0]) processarImportacaoBase(e.target.files[0]);
+            });
+        }
+
+        if (btnRecarregarBase) btnRecarregarBase.addEventListener('click', async () => {
+            Utils.showToast('🔄 Recarregando...', '');
+            await carregarBaseDoSupabase();
+            atualizarInfoImportacao();
+            atualizarBaseInfo();
+            Utils.showToast('✅ Base recarregada!', 'success');
+        });
+
+        // ============ ADICIONAR USUÁRIO (NOVO) ============
+        const btnAddUser = $('#btnAddUser');
+        if (btnAddUser) btnAddUser.addEventListener('click', async () => {
+            const nome = $('#novoNome')?.value.trim();
+            const usuario = $('#novoUsuario')?.value.trim();
+            const senha = $('#novaSenha')?.value;
+            const role = $('#novoRole')?.value || 'user';
+
+            if (!nome || !usuario || !senha) {
+                Utils.showToast('⚠️ Preencha nome, matrícula e senha', 'error');
+                return;
+            }
+
+            const resultado = Auth.cadastrar(nome, usuario, senha);
+            if (resultado.sucesso) {
+                // Se role for master, atualiza
+                if (role === 'master') {
+                    await Auth.updateUser(usuario, { role: 'master' });
+                }
+                Utils.showToast('✅ Usuário cadastrado!', 'success');
+                $('#novoNome').value = '';
+                $('#novoUsuario').value = '';
+                $('#novaSenha').value = '';
+                $('#novoRole').value = 'user';
+                renderizarUsuarios();
+            } else {
+                Utils.showToast('❌ ' + resultado.mensagem, 'error');
+            }
+        });
+
+        // ============ CAMERA CONTÍNUO (NOVO) ============
+        const btnCameraContinuo = $('#btnCameraContinuo');
+        const modoCameraLabel = $('#modoCameraLabel');
+        if (btnCameraContinuo) btnCameraContinuo.addEventListener('click', () => {
+            const ativo = Camera.toggleContinuous();
+            if (modoCameraLabel) modoCameraLabel.textContent = ativo ? 'LIGADO' : 'DESLIGADO';
+            Utils.showToast(ativo ? '📷 Modo contínuo ligado' : '📷 Modo contínuo desligado', '');
+        });
+
+        // ============ ORDENAÇÃO DE TABELA (NOVO) ============
+        document.querySelectorAll('#secaoHistorico thead th[data-sort]').forEach(th => {
+            th.addEventListener('click', () => {
+                const campo = th.dataset.sort;
+                // Alterna ordem
+                const ordemAtual = th.dataset.ordem || 'asc';
+                const novaOrdem = ordemAtual === 'asc' ? 'desc' : 'asc';
+                th.dataset.ordem = novaOrdem;
+
+                // Remove indicadores de outras colunas
+                document.querySelectorAll('#secaoHistorico thead th').forEach(t => {
+                    if (t !== th) { t.dataset.ordem = ''; t.textContent = t.textContent.replace(/ [▲▼]$/, ''); }
+                });
+                th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (novaOrdem === 'asc' ? ' ▲' : ' ▼');
+
+                // Ordena a lista
+                const lista = [...state.contagensFinalizadas];
+                lista.sort((a, b) => {
+                    let va = a[campo] || '';
+                    let vb = b[campo] || '';
+                    if (campo === 'quantidade') { va = Number(va); vb = Number(vb); }
+                    if (campo === 'data') { va = new Date(a.dataISO || 0); vb = new Date(b.dataISO || 0); }
+                    if (va < vb) return novaOrdem === 'asc' ? -1 : 1;
+                    if (va > vb) return novaOrdem === 'asc' ? 1 : -1;
+                    return 0;
+                });
+
+                // Re-renderiza com a lista ordenada
+                const tabelaHistorico = $('#tabelaHistorico');
+                if (!tabelaHistorico) return;
+                tabelaHistorico.innerHTML = '';
+                lista.forEach(c => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = '<td>'+Utils.escapeHTML(c.rua)+'</td><td>'+Utils.escapeHTML(c.codigo)+' ☁️</td><td>'+Utils.escapeHTML(c.descricao)+'</td><td>'+Utils.escapeHTML(c.embalagem)+'</td><td><strong>'+c.quantidade+'</strong></td><td>'+(c.data||'--')+'</td><td>'+(c.hora||'--')+'</td><td>'+Utils.escapeHTML(c.usuarioNome||c.usuario||'--')+'</td><td>'+(c.contagem||1)+'ª</td><td>✅ Finalizada</td><td><button class="btn btn-danger-text btn-sm btn-excluir" data-id="'+c.localId+'">🗑️</button></td>';
+                    tabelaHistorico.appendChild(tr);
+                });
+            });
+        });
+
+        // INPUT RUA
         if (inputRua) inputRua.addEventListener('change', atualizarHistoricoRua);
         
+        // BOTÃO FINALIZAR
         const btnFinalizarRua = $('#btnFinalizarRua');
         if (btnFinalizarRua) btnFinalizarRua.addEventListener('click', finalizarContagemRua);
         
+        // INPUT CÓDIGO
         if (inputCodigo) {
             inputCodigo.addEventListener('input', function() { this.classList.remove('input-success','input-error'); });
             inputCodigo.addEventListener('change', function() { processarCodigo(this.value); });
             inputCodigo.addEventListener('keydown', function(e) { if(e.key==='Enter'){e.preventDefault();processarCodigo(this.value);if(inputDescricao?.value&&inputQuantidade){setTimeout(()=>{inputQuantidade.focus();inputQuantidade.select();},200);}} });
         }
         
+        // BOTÃO SALVAR
         const btnSalvar = $('#btnSalvar');
         if(btnSalvar) btnSalvar.addEventListener('click', () => {
             if (state.salvandoContagem) return;
@@ -484,6 +772,7 @@
             });
         });
         
+        // BOTÃO NOVA CONTAGEM
         const btnNovaContagem = $('#btnNovaContagem');
         if(btnNovaContagem) btnNovaContagem.addEventListener('click', () => {
             const ruaAtual = inputRua?.value || '';
@@ -494,6 +783,7 @@
             atualizarHistoricoRua();
         });
         
+        // CÂMERA
         const btnCamera = $('#btnCamera');
         const modalCamera = $('#modalCamera');
         if(btnCamera) btnCamera.addEventListener('click', () => { if (Camera.isOpen) { Camera.close(); if (modalCamera) modalCamera.style.display = 'none'; } else { if (modalCamera) modalCamera.style.display = 'flex'; Camera.open($('#cameraVideo'), (codigoLido) => { if (inputCodigo) inputCodigo.value = codigoLido; processarCodigo(codigoLido); if (!Camera.continuousMode && modalCamera) modalCamera.style.display = 'none'; }); } });
@@ -501,11 +791,13 @@
         const btnFecharCamera = $('#btnFecharCamera');
         if(btnFecharCamera) btnFecharCamera.addEventListener('click', () => { Camera.close(); if (modalCamera) modalCamera.style.display = 'none'; });
         
+        // MODAL DUPLICIDADE
+        const modalDuplicidade = $('#modalDuplicidade');
         $('#btnEditarExistente')?.addEventListener('click', () => { if (modalDuplicidade) modalDuplicidade.style.display = 'none'; if (state.resolvendoDuplicidade) state.resolvendoDuplicidade('editar'); });
         $('#btnSomarQuantidade')?.addEventListener('click', () => { if (modalDuplicidade) modalDuplicidade.style.display = 'none'; if (state.resolvendoDuplicidade) state.resolvendoDuplicidade('somar'); });
         $('#btnCancelarDuplicidade')?.addEventListener('click', () => { if (modalDuplicidade) modalDuplicidade.style.display = 'none'; state.resolvendoDuplicidade = null; });
         
-        document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&Camera.isOpen){Camera.close();if(modalCamera)modalCamera.style.display='none';}});
+        document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&Camera.isOpen){Camera.close();if(modalCamera)modalCamera.style.display = 'none';}});
     }
     
     init();
