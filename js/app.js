@@ -691,6 +691,59 @@
             Utils.showToast('✅ Excel exportado!', 'success');
         });
 
+        // ============ LIMPAR TODO O HISTÓRICO (NOVO) ============
+        const btnLimparHistorico = $('#btnLimparHistorico');
+        if (btnLimparHistorico) btnLimparHistorico.addEventListener('click', async () => {
+            if (!isMaster) return; // Apenas master pode limpar
+
+            if (state.contagensFinalizadas.length === 0) {
+                Utils.showToast('⚠️ O histórico já está vazio.', 'warning');
+                return;
+            }
+
+            // Primeira confirmação
+            if (!confirm('🚨 ATENÇÃO!\n\nIsso apagará TODAS as contagens do banco de dados (Supabase) e do dispositivo.\n\nDeseja continuar?')) {
+                return;
+            }
+
+            // Segunda confirmação (Digitar LIMPAR)
+            const confirmacao = prompt('Para confirmar a exclusão total, digite a palavra LIMPAR (em maiúsculas):');
+            if (confirmacao !== 'LIMPAR') {
+                Utils.showToast('❌ Exclusão cancelada.', '');
+                return;
+            }
+
+            // Executa a limpeza
+            btnLimparHistorico.disabled = true;
+            btnLimparHistorico.textContent = '⏳ Apagando...';
+
+            try {
+                // 1. Apaga do Supabase
+                if (Database.supabase && navigator.onLine) {
+                    await Database.clearAllContagens();
+                }
+
+                // 2. Apaga do estado local e do localStorage
+                state.contagensFinalizadas = [];
+                state.contagensLocal = []; // Limpa também o que estava pendente
+                saveContagens();
+
+                // 3. Atualiza a tela
+                renderizarHistorico();
+                renderizarDashboard();
+                atualizarEstatisticas();
+                atualizarHistoricoRua();
+
+                Utils.showToast('✅ Histórico limpo com sucesso!', 'success');
+            } catch (err) {
+                console.error(err);
+                Utils.showToast('❌ Erro ao limpar no Supabase: ' + err.message, 'error');
+            } finally {
+                btnLimparHistorico.disabled = false;
+                btnLimparHistorico.textContent = '🗑️ Limpar Tudo';
+            }
+        });
+
         // ============ IMPORTAR BASE TXT / EXCEL ============
         const importZone = $('#importZoneMaster');
         const fileInputMaster = $('#fileInputMaster');

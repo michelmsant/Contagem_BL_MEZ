@@ -169,6 +169,13 @@ const Database = {
         if (!this.supabase) return;
         await this.supabase.from('contagens').delete().eq('id', id);
     },
+
+        async clearAllContagens() {
+        if (!this.supabase) return;
+        // Usa neq('id', 0) para deletar todos os registros da tabela
+        const { error } = await this.supabase.from('contagens').delete().neq('id', 0);
+        if (error) throw error;
+    },
     
     // Metadados
     saveBaseMeta(meta) {
