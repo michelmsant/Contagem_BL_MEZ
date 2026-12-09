@@ -50,45 +50,56 @@ const Database = {
         }
     },
     
-    // ============ BUSCAR PRODUTOS (PAGINADO) ============
+        // ============ BUSCAR PRODUTOS (PARALELO) ============
     async fetchProdutos() {
         if (!this.supabase) return [];
-        console.log('🔄 Buscando TODOS os produtos do Supabase...');
+        console.log('🔄 Buscando TODOS os produtos do Supabase (modo paralelo)...');
         
-        let todos = [];
-        let pagina = 0;
         const limite = 1000;
-        let temMais = true;
         
         try {
-            while (temMais) {
+            // 1. Primeiro, descobrimos quantos produtos existem no total
+            const { count, error: countError } = await this.supabase
+                .from('produtos')
+                .select('*', { count: 'exact', head: true });
+                
+            if (countError) throw countError;
+            if (!count || count === 0) return [];
+            
+            console.log(`   Total de ${count} produtos encontrados. Disparando requisições...`);
+            
+            // 2. Calculamos quantas páginas são necessárias
+            const totalPaginas = Math.ceil(count / limite);
+            
+            // 3. Criamos um array de promessas para todas as páginas
+            const promessas = [];
+            for (let pagina = 0; pagina < totalPaginas; pagina++) {
                 const inicio = pagina * limite;
                 const fim = inicio + limite - 1;
                 
-                const { data, error } = await this.supabase
-                    .from('produtos')
-                    .select('*')
-                    .range(inicio, fim);
-                    
-                if (error) throw error;
-                
-                if (data && data.length > 0) {
-                    todos = todos.concat(data);
-                    console.log(`   Página ${pagina + 1} carregada (${data.length} registros)`);
-                    
-                    // Se retornou menos que o limite, chegou ao fim
-                    if (data.length < limite) {
-                        temMais = false;
-                    } else {
-                        pagina++;
-                    }
-                } else {
-                    temMais = false;
+                promessas.push(
+                    this.supabase
+                        .from('produtos')
+                        .select('*')
+                        .range(inicio, fim)
+                );
+            }
+            
+            // 4. Disparamos TODAS as requisições de uma vez
+            const resultados = await Promise.all(promessas);
+            
+            // 5. Juntamos os dados de todas as páginas
+            let todos = [];
+            for (const resultado of resultados) {
+                if (resultado.error) throw resultado.error;
+                if (resultado.data) {
+                    todos = todos.concat(resultado.data);
                 }
             }
             
-            console.log(`✅ Total de ${todos.length} produtos carregados`);
+            console.log(`✅ Total de ${todos.length} produtos carregados em paralelo.`);
             return todos;
+            
         } catch (e) {
             console.error('❌ Erro ao buscar produtos:', e.message);
             throw e;
